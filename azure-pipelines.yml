@@ -1,0 +1,64 @@
+# git-continue-flow quality gate — Azure DevOps est le seul moteur CI (règle commune ANSUT).
+# GitHub sert uniquement à héberger le code. Modèle : maestro-quality (pipeline n° 44).
+#
+# Étapes adaptées aux scripts réellement présents dans package.json :
+#   - installation verrouillée depuis package-lock.json (bun.lockb Lovable ignoré),
+#   - typecheck (`npm run check` = tsc --noEmit),
+#   - tests unitaires/intégration (`vitest run`),
+#   - build production (`npm run build`).
+# Pas d'étape lint : aucun script `lint` ni dépendance ESLint dans le dépôt.
+# Aucun secret ni base réelle n'est fourni au pipeline : les tests qui exigent une
+# base de données ou Resend échouent tant qu'ils ne sont pas isolés (voir PR).
+trigger:
+  branches:
+    include:
+      - main
+pr:
+  branches:
+    include:
+      - main
+
+name: git-continue-flow-quality-$(Date:yyyyMMdd)$(Rev:.r)
+
+pool:
+  vmImage: ubuntu-22.04
+
+variables:
+  CI: 'true'
+
+jobs:
+  - job: quality
+    displayName: 'TypeScript, tests, build'
+    timeoutInMinutes: 20
+    steps:
+      - checkout: self
+        clean: true
+
+      - task: NodeTool@0
+        displayName: 'Node.js 22'
+        inputs:
+          versionSpec: '22.x'
+
+      - bash: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if npm ci --no-audit --no-fund; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "##vso[task.logissue type=error]npm ci failed after three attempts"
+              exit 1
+            fi
+            sleep $((attempt * 10))
+          done
+        displayName: 'Install locked dependencies (npm ci)'
+
+      - bash: npm run check
+        displayName: 'TypeScript (tsc --noEmit)'
+
+      - bash: npx vitest run
+        displayName: 'Unit and integration tests'
+
+      - bash: npm run build
+        displayName: 'Production build'
+        condition: succeededOrFailed()
